@@ -4,6 +4,7 @@ const bcrypt = require('bcrypt');
 const jwt = require('jsonwebtoken');
 const User = require('../models/User');
 const authMiddleware = require('../middleware/authMiddleware');
+const { OAuth2Client } = require('google-auth-library');
 
 // @route   POST api/auth/register
 // @desc    Register a user
@@ -122,6 +123,60 @@ router.get('/me', authMiddleware, async (req, res) => {
         return res.status(404).json({ error: 'User not found' });
     }
     res.json(user);
+  } catch (err) {
+    console.error(err.message);
+    res.status(500).send('Server error');
+  }
+});
+
+// @route   POST api/auth/google
+// @desc    Authenticate user via Google
+// @access  Public
+router.post('/google', async (req, res) => {
+  const { access_token } = req.body;
+
+  if (!access_token) {
+    return res.status(400).json({ error: 'No Google access token provided' });
+  }
+
+  try {
+    const googleRes = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
+      headers: { Authorization: `Bearer ${access_token}` },
+    });
+    
+    if (!googleRes.ok) {
+       return res.status(400).json({ error: 'Invalid Google Token' });
+    }
+    
+    const payload = await googleRes.json();
+    const { email, sub, given_name } = payload;
+    
+    // Check if user exists
+    let user = await User.findOne({ email });
+
+    if (!user) {
+      // Create user if not exists
+      user = new User({
+        username: email.split('@')[0], // Fallback username
+        email: email,
+      });
+      await user.save();
+    }
+
+    // Return JWT
+    const jwtPayload = {
+      user: { id: user.id }
+    };
+
+    jwt.sign(
+      jwtPayload,
+      process.env.JWT_SECRET,
+      { expiresIn: '7d' },
+      (err, token) => {
+        if (err) throw err;
+        res.json({ token, user: { id: user.id, username: user.username, email: user.email } });
+      }
+    );
   } catch (err) {
     console.error(err.message);
     res.status(500).send('Server error');
